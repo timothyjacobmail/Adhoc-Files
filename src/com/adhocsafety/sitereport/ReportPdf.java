@@ -397,6 +397,7 @@ final class ReportPdf {
     }
 
     private void materials(String type, JSONArray rows) {
+        boolean existing = type.equals("Material existing");
         boolean replaced = type.equals("Material replaced");
         String[] fields = replaced
                 ? new String[]{"description", "quantity", "Observation", "Reason for damage", "remark"}
@@ -405,27 +406,41 @@ final class ReportPdf {
         String[] headings = replaced
                 ? new String[]{"Sl. No", "Description", "Qty", "Observation", "Reason for damage", "Remark"}
                 : new String[]{"Sl. No", "Description", "Qty", "Remark"};
+        if (existing) {
+            widths = new int[]{40, 111, 35, 71, 40, 111, 35, 72};
+            headings = new String[]{"Sl. No", "Description", "Qty", "Remark",
+                    "Sl. No", "Description", "Qty", "Remark"};
+        }
+        int[] columnWidths = widths;
+        String[] labels = headings;
         Runnable header = () -> {
             y += 2;
             materialBand("Material " + Character.toUpperCase(type.charAt(9)) + type.substring(10), LEFT, RIGHT);
             y += 20;
-            cells(headings, widths, GREY, true, 9);
+            cells(labels, columnWidths, GREY, true, 9);
         };
         int count = rows == null ? 0 : rows.length();
+        int height = existing ? Math.max(5, (count + 1) / 2) : count;
         int printed = 0;
-        for (int i = 0; i < Math.max(1, count); i++) {
-            JSONObject row = i < count ? rows.optJSONObject(i) : null;
+        for (int i = 0; i < height; i++) {
             String[] values = new String[widths.length];
             String[][] targets = new String[widths.length][];
             boolean populated = false;
-            for (int j = 0; j < fields.length; j++) {
-                values[j + 1] = row == null ? "" : ReportData.text(row, fields[j]);
-                populated |= !values[j + 1].isEmpty();
-                targets[j + 1] = new String[]{"m:" + type + ":" + (row == null ? -1 : i) + ":" + fields[j]};
+            for (int side = 0; side < (existing ? 2 : 1); side++) {
+                int index = i + side * height;
+                int offset = side * (fields.length + 1);
+                JSONObject row = index < count ? rows.optJSONObject(index) : null;
+                values[offset] = Integer.toString(existing ? index + 1 : printed + 1);
+                for (int j = 0; j < fields.length; j++) {
+                    int cell = offset + j + 1;
+                    values[cell] = row == null ? "" : ReportData.text(row, fields[j]);
+                    populated |= !values[cell].isEmpty();
+                    targets[cell] = new String[]{"m:" + type + ":" + index + ":" + fields[j]};
+                }
+                if (values[offset + 2].matches("[0-9]")) values[offset + 2] = "0" + values[offset + 2];
             }
-            if (!populated && !type.equals("Material existing")) continue;
-            values[0] = Integer.toString(++printed);
-            if (values[2].matches("[0-9]")) values[2] = "0" + values[2];
+            if (!existing && !populated) continue;
+            printed++;
             int lines = 1;
             for (int j = 0; j < values.length; j++)
                 lines = Math.max(lines, layout(values[j], widths[j] - 12, 9).getLineCount());

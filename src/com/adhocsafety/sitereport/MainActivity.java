@@ -868,6 +868,8 @@ public final class MainActivity extends Activity {
                         else if (!value.isEmpty()) {
                             JSONObject created = new JSONObject();
                             ReportData.put(created, property, value);
+                            // Keep a tapped blank slot on its original side of the PDF.
+                            while (rows.length() < index) rows.put(new JSONObject());
                             rows.put(created);
                         }
                     }, row != null ? () -> rows.remove(index) : null);

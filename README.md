@@ -11,7 +11,7 @@ The app runs offline on Android 9 or later. Install **Adhoc Site Reports.apk**, 
 
 Select **Export PDF** to preview the report. Pinch the page to zoom, then drag the page to pan. Tap a highlighted field, checkbox, remark, or material cell to edit it. Use **Add row** to add a remark or material entry. Tap the signature to show its movement controls. Tap outside it to return to normal viewing. Drag the selected signature to move it, pinch over it to resize it, or choose **Move here**. **Edit report** returns to the full form, and **Save PDF** saves the finished report. The active draft is saved automatically on the device.
 
-Scroll through the PDF or drag the signature to the top or bottom edge to move between pages. Move to last page jumps directly to the final sheet. The PDF keeps the Word form's fixed fields and checkboxes. Existing, required and replaced materials each have a full-width table. Required and replaced tables appear only when populated. Replaced items also include Observation and Reason for damage. Export the current report before using **New** to clear it.
+Scroll through the PDF or drag the signature to the top or bottom edge to move between pages. Move to last page jumps directly to the final sheet. The PDF keeps the Word form's fixed fields and checkboxes. Material Existing has two side-by-side sets of input columns with at least five slots each, numbered down the left and then down the right. Required and replaced materials each have a separate full-width table. Required and replaced tables appear only when populated. Replaced items also include Observation and Reason for damage. Export the current report before using **New** to clear it.
 
 ## Source and build
 
