@@ -243,7 +243,7 @@ final class ReportPdf {
         }
         if (headings.isEmpty()) return;
         y += 3;
-        ensureSpace(signatureInk == null ? 89 : 135);
+        ensureSpace(signatureInk == null ? 89 : 145);
         int[] widths = new int[headings.size()];
         Arrays.fill(widths, CONTENT / widths.length);
         widths[widths.length - 1] += CONTENT % widths.length;
@@ -257,7 +257,7 @@ final class ReportPdf {
         float aspect = (float) signatureInk.getHeight() / signatureInk.getWidth();
         float width = Math.min(widths[widths.length - 1] - 12, Math.min(132, 43 / aspect));
         defaultSignature = new SignaturePlacement(pageNumber - 1,
-                RIGHT - (widths[widths.length - 1] + width) / 2f, y + 5, width).fit(WIDTH, HEIGHT, aspect);
+                RIGHT - (widths[widths.length - 1] + width) / 2f, y + 11, width).fit(WIDTH, HEIGHT, aspect);
     }
 
     private Bitmap loadImage(File directory, String filename) throws IOException {
@@ -412,21 +412,25 @@ final class ReportPdf {
             cells(headings, widths, GREY, true, 9);
         };
         int count = rows == null ? 0 : rows.length();
+        int printed = 0;
         for (int i = 0; i < Math.max(1, count); i++) {
             JSONObject row = i < count ? rows.optJSONObject(i) : null;
             String[] values = new String[widths.length];
             String[][] targets = new String[widths.length][];
-            values[0] = Integer.toString(i + 1);
+            boolean populated = false;
             for (int j = 0; j < fields.length; j++) {
                 values[j + 1] = row == null ? "" : ReportData.text(row, fields[j]);
+                populated |= !values[j + 1].isEmpty();
                 targets[j + 1] = new String[]{"m:" + type + ":" + (row == null ? -1 : i) + ":" + fields[j]};
             }
+            if (!populated && !type.equals("Material existing")) continue;
+            values[0] = Integer.toString(++printed);
             if (values[2].matches("[0-9]")) values[2] = "0" + values[2];
             int lines = 1;
             for (int j = 0; j < values.length; j++)
                 lines = Math.max(lines, layout(values[j], widths[j] - 12, 9).getLineCount());
-            boolean newPage = ensureSpace(Math.min(BOTTOM - TOP, (i == 0 ? 37 : 0) + lines * 15 + 3));
-            if (i == 0 || newPage) header.run();
+            boolean newPage = ensureSpace(Math.min(BOTTOM - TOP, (printed == 1 ? 37 : 0) + lines * 15 + 3));
+            if (printed == 1 || newPage) header.run();
             editableCells(values, widths, Color.WHITE, true, 9, targets, header);
         }
     }
