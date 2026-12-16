@@ -218,6 +218,7 @@ final class ReportPdf {
 
     private void wordField(JSONObject data, List<String[]> spill, String key, float left,
                            float right, float baseline, float top, float scale, boolean clearDots) {
+        if (!ReportData.detailEnabled(data, key)) return;
         String value = ReportData.text(data, key);
         float x = LEFT + (left * 4 - 173) * scale;
         float end = LEFT + (right * 4 - 173) * scale;

@@ -589,10 +589,15 @@ public final class MainActivity extends Activity {
         EditText phone = field(panel, fields[1], InputType.TYPE_CLASS_PHONE);
         name.setOnItemClickListener((p,v,i,id) -> phone.setText(book.get(name.getText().toString())));
         name.addTextChangedListener(new TextWatcher() {
-            public void beforeTextChanged(CharSequence s,int a,int b,int c) {}
+            private String previous;
+            public void beforeTextChanged(CharSequence s,int a,int b,int c) {
+                previous = book.get(s.toString().trim());
+            }
             public void afterTextChanged(Editable s) {}
             public void onTextChanged(CharSequence s,int a,int b,int c) {
-                phone.setText(book.get(s.toString().trim()));
+                String match = book.get(s.toString().trim());
+                if (match != null) phone.setText(match);
+                else if (phone.getText().toString().equals(previous)) phone.setText("");
             }
         });
         panel.addView(label(fields[2] + "   " + ReportData.text(draft, "Report date"), 15, INK, true));
@@ -847,8 +852,12 @@ public final class MainActivity extends Activity {
         java.util.Map<String,String> book = fields == null ? null : contacts(fields);
         editPreviewText(preview, key, draft.optString(key), false, false, key.endsWith("mobile"),
                 book == null ? null : new ArrayList<>(book.keySet()), value -> {
-                    if (book != null && !value.equals(draft.optString(key)))
-                        ReportData.put(draft, fields[1], book.getOrDefault(value.trim(), ""));
+                    if (book != null && !value.equals(draft.optString(key))) {
+                        String previous = book.get(ReportData.text(draft, key));
+                        String number = book.get(value.trim());
+                        if (number != null || ReportData.text(draft, fields[1]).equals(previous))
+                            ReportData.put(draft, fields[1], number == null ? "" : number);
+                    }
                     ReportData.put(draft, key, value);
                 }, null);
     }

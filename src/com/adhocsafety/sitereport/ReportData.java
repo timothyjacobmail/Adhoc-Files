@@ -20,6 +20,20 @@ final class ReportData {
     static final String[] ENG_FIELDS = {"Engineer name", "Engineer mobile", "Engineer date"};
     static final String[] CLIENT_FIELDS = {"Client signatory name", "Client signatory mobile", "Client signature date"};
 
+    static boolean detailEnabled(JSONObject data, String key) {
+        JSONObject checks = data.optJSONObject("checks");
+        switch (key) {
+            case "AMC ref. no.": return checks != null && checks.optBoolean("0:5");
+            case "Make": return checks != null && checks.optBoolean("2:1");
+            case "Loops": return checks != null && checks.optBoolean("2:2");
+            case "No. of zones": return checks != null && checks.optBoolean("2:3");
+            case "Monitoring brand": return checks != null && checks.optBoolean("5:4");
+            case "Non-monitoring brand": return checks != null && checks.optBoolean("5:5");
+            case "Pump specs": return checks != null && (checks.optBoolean("5:6") || checks.optBoolean("5:7"));
+            default: return true;
+        }
+    }
+
     static JSONObject object(JSONObject parent, String key) {
         JSONObject value = parent.optJSONObject(key);
         if (value == null) {
