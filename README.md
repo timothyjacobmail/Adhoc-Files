@@ -1,0 +1,20 @@
+# Adhoc Site Reports for Android
+
+The app runs offline on Android 9 or later. Install **Adhoc Site Reports.apk**, open the app, and work through the six tabs.
+
+1. **Details** covers the report date, serial number, client, facility and location.
+2. **Checklist** covers job type, visit, alarm and firefighting systems, interfaces and equipment details.
+3. **Materials** has separate lists for existing, replaced and required materials. Start typing a description to see suggestions from the site report equipment list. Custom descriptions are accepted.
+4. **Remarks** accepts multiple entries. Use **Add remark** for each new entry.
+5. **Photos** accepts camera photos or multiple images picked from the phone. Each image gets a separate PDF page and keeps its original proportions.
+6. **Sign-off** fills the technician's or engineer's mobile number when you choose their saved contact. Contacts are stored separately by role on this phone when previewing or starting a new report. New installations start with an empty directory. Both staff dates follow the Details date. Use **Capture client signature** to sign on the phone.
+
+Select **Export PDF** to preview the report. Pinch the page to zoom, then drag the page to pan. Tap a highlighted field, checkbox, remark, or material cell to edit it. Use **Add row** to add a remark or material entry. Drag the signature to move it, pinch over it to resize it, or choose **Move signature to this page**. **Edit report** returns to the full form, and **Save PDF** saves the finished report. The active draft is saved automatically on the device.
+
+The PDF keeps the Word form's fixed fields and checkboxes. Work and remarks and the two-column materials table can show blank rows. Export the current report before using **New** to clear it.
+
+## Source and build
+
+The field labels, logo and material suggestions come from the site service report templates and the desktop checkbox tool. The Android app uses native Android controls and PDF generation. Reports work offline. At launch the app checks the latest public GitHub release (tag format v1.14) and opens the release page on request. No report or contact data is sent.
+
+On Windows, run **Build APK.ps1** with the JDK home, the Android 35 platform JAR, the Android SDK Build Tools 35 directory and a writable build directory. The pilot signing key is created in that build directory. Keep it available for updates to this pilot installation. A managed production build should be signed with the company’s release key.
