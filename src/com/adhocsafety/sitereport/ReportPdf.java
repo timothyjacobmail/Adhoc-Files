@@ -138,21 +138,8 @@ final class ReportPdf {
             editableCells(new String[]{value}, new int[]{CONTENT}, Color.WHITE, true, 11,
                     new String[][]{{"r:" + index}});
         }
-        List<String[]> existing = materialRows(data.optJSONArray("Material existing"));
-        List<String[]> required = materialRows(data.optJSONArray("Material required"));
-        List<String[]> replaced = materialRows(data.optJSONArray("Material replaced"));
-        boolean hasExisting = existing.stream().anyMatch(row -> !row[0].isEmpty());
-        boolean hasRequiredOrReplaced = required.stream().anyMatch(row -> !row[0].isEmpty())
-                || replaced.stream().anyMatch(row -> !row[0].isEmpty());
-        if (hasExisting) {
-            int split = (existing.size() + 1) / 2;
-            if (!hasRequiredOrReplaced) split = Math.min(existing.size(), Math.max(5, split));
-            materials("Material Existing", existing.subList(0, split),
-                    "Material Existing", existing.subList(split, existing.size()), !hasRequiredOrReplaced);
-        }
-        if (hasRequiredOrReplaced || !hasExisting) {
-            materials("Material Required", required, "Material Replaced", replaced,
-                    hasRequiredOrReplaced && !hasExisting);
+        for (String type : ReportData.MATERIAL_SECTIONS) {
+            materials(type, data.optJSONArray(type));
         }
         signoff(data);
         JSONArray photos = data.optJSONArray("photos");
@@ -353,6 +340,11 @@ final class ReportPdf {
 
     private void editableCells(String[] values, int[] widths, int fill, boolean ruled, int size,
                                String[][] targets) {
+        editableCells(values, widths, fill, ruled, size, targets, null);
+    }
+
+    private void editableCells(String[] values, int[] widths, int fill, boolean ruled, int size,
+                               String[][] targets, Runnable repeatHeader) {
         StaticLayout[] columns = new StaticLayout[values.length];
         int count = 1;
         for (int i = 0; i < values.length; i++) {
@@ -365,9 +357,9 @@ final class ReportPdf {
                 largeLine = Math.max(largeLine, column.getLineBottom(line) - column.getLineTop(line) + 2);
             }
         }
-        if (count * largeLine + 3 <= BOTTOM - TOP) ensureSpace(count * largeLine + 3);
+        if (repeatHeader == null && count * largeLine + 3 <= BOTTOM - TOP) ensureSpace(count * largeLine + 3);
         for (int line = 0; line < count; line++) {
-            ensureSpace(largeLine + 3);
+            if (ensureSpace(largeLine + 3) && repeatHeader != null) repeatHeader.run();
             int x = LEFT;
             for (int i = 0; i < columns.length; i++) {
                 int right = x + widths[i];
@@ -404,84 +396,43 @@ final class ReportPdf {
         canvas.restore();
     }
 
-    private List<String[]> materialRows(JSONArray entries) {
-        List<String[]> rows = new ArrayList<>();
-        if (entries == null) return rows;
-        int serial = 0;
-        for (int i = 0; i < entries.length(); i++) {
-            JSONObject entry = entries.optJSONObject(i);
-            if (entry == null) continue;
-            String description = ReportData.text(entry, "description");
-            String quantity = ReportData.text(entry, "quantity");
-            String remark = ReportData.text(entry, "remark");
-            if (quantity.matches("[0-9]")) quantity = "0" + quantity;
-            boolean empty = description.isEmpty() && quantity.isEmpty() && remark.isEmpty();
-            rows.add(new String[]{empty ? "" : Integer.toString(++serial), description, quantity, remark,
-                    Integer.toString(i)});
-        }
-        return rows;
-    }
-
-    private void materials(String first, List<String[]> left, String second, List<String[]> right,
-                           boolean padNumberedRows) {
-        boolean paired = !second.isEmpty();
-        int[] widths = paired ? new int[]{40, 111, 35, 71, 40, 111, 35, 72}
-                              : new int[]{42, 233, 50, 190};
-        String[] headings = paired ? new String[]{"Sl. No", "Description", "Qty", "Remark",
-                "Sl. No", "Description", "Qty", "Remark"}
+    private void materials(String type, JSONArray rows) {
+        boolean replaced = type.equals("Material replaced");
+        String[] fields = replaced
+                ? new String[]{"description", "quantity", "Observation", "Reason for damage", "remark"}
+                : new String[]{"description", "quantity", "remark"};
+        int[] widths = replaced ? new int[]{42, 122, 40, 105, 116, 90} : new int[]{42, 233, 50, 190};
+        String[] headings = replaced
+                ? new String[]{"Sl. No", "Description", "Qty", "Observation", "Reason for damage", "Remark"}
                 : new String[]{"Sl. No", "Description", "Qty", "Remark"};
-        ensureSpace(65);
-        materialHeading(first, second);
-        cells(headings, widths, GREY, true, 9);
-        int count = Math.max(left.size(), right.size());
-        if (padNumberedRows) count = Math.max(5, count);
-        if (count == 0) count = 5;
-        for (int index = 0; index < count; index++) {
+        Runnable header = () -> {
+            y += 2;
+            materialBand("Material " + Character.toUpperCase(type.charAt(9)) + type.substring(10), LEFT, RIGHT);
+            y += 20;
+            cells(headings, widths, GREY, true, 9);
+        };
+        int count = rows == null ? 0 : rows.length();
+        for (int i = 0; i < Math.max(1, count); i++) {
+            JSONObject row = i < count ? rows.optJSONObject(i) : null;
             String[] values = new String[widths.length];
-            Arrays.fill(values, "");
-            if (index < left.size()) System.arraycopy(left.get(index), 0, values, 0, 4);
-            if (paired && index < right.size()) System.arraycopy(right.get(index), 0, values, 4, 4);
-            if (padNumberedRows) {
-                values[0] = Integer.toString(index + 1);
-                if (paired) values[4] = Integer.toString((first.equals(second) ? count : 0) + index + 1);
-            }
-            if (ensureSpace(20 * lineCount(values, widths))) {
-                materialHeading(first, second);
-                cells(headings, widths, GREY, true, 9);
-            }
             String[][] targets = new String[widths.length][];
-            materialTargets(targets, 0, first, index < left.size() ? left.get(index)[4] : "-1");
-            if (paired) materialTargets(targets, 4, second, index < right.size() ? right.get(index)[4] : "-1");
-            editableCells(values, widths, Color.WHITE, true, 9, targets);
+            values[0] = Integer.toString(i + 1);
+            for (int j = 0; j < fields.length; j++) {
+                values[j + 1] = row == null ? "" : ReportData.text(row, fields[j]);
+                targets[j + 1] = new String[]{"m:" + type + ":" + (row == null ? -1 : i) + ":" + fields[j]};
+            }
+            if (values[2].matches("[0-9]")) values[2] = "0" + values[2];
+            int lines = 1;
+            for (int j = 0; j < values.length; j++)
+                lines = Math.max(lines, layout(values[j], widths[j] - 12, 9).getLineCount());
+            boolean newPage = ensureSpace(Math.min(BOTTOM - TOP, (i == 0 ? 37 : 0) + lines * 15 + 3));
+            if (i == 0 || newPage) header.run();
+            editableCells(values, widths, Color.WHITE, true, 9, targets, header);
         }
-    }
-
-    private void materialTargets(String[][] targets, int offset, String title, String index) {
-        String type = "Material " + title.substring("Material ".length()).toLowerCase(java.util.Locale.ROOT);
-        String[] fields = {"description", "quantity", "remark"};
-        for (int i = 0; i < fields.length; i++) {
-            targets[offset + i + 1] = new String[]{"m:" + type + ":" + index + ":" + fields[i]};
-        }
-    }
-
-    private int lineCount(String[] values, int[] widths) {
-        int count = 1;
-        for (int i = 0; i < values.length; i++) {
-            count = Math.max(count, layout(values[i], widths[i] - 12, 9).getLineCount());
-        }
-        return count;
-    }
-
-    private void materialHeading(String first, String second) {
-        y += 2;
-        int split = second.isEmpty() || first.equals(second) ? RIGHT : LEFT + CONTENT / 2;
-        materialBand(first, LEFT, split);
-        if (split < RIGHT) materialBand(second, split, RIGHT);
-        y += 20;
     }
 
     private void materialBand(String title, int left, int right) {
-        int fill = title.endsWith("Replaced") ? Color.rgb(251, 228, 213) : Color.rgb(217, 226, 243);
+        int fill = Color.rgb(217, 226, 243);
         rect(left, y, right, y + 20, fill);
         border(left, y, right, y + 20);
         center(title, left, right, y + 14, 11, true);

@@ -385,6 +385,12 @@ public final class MainActivity extends Activity {
                         false, catalog, value -> ReportData.put(row, "description", value));
                 input(panel, "Quantity", row.optString("quantity"), InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL,
                         false, null, value -> ReportData.put(row, "quantity", value));
+                if (name.equals("Material replaced")) {
+                    for (String key : new String[]{"Observation", "Reason for damage"}) {
+                        input(panel, key, row.optString(key), InputType.TYPE_CLASS_TEXT,
+                                true, null, value -> ReportData.put(row, key, value));
+                    }
+                }
                 input(panel, "Remark", row.optString("remark"), InputType.TYPE_CLASS_TEXT,
                         true, brands, value -> ReportData.put(row, "remark", value));
                 panel.addView(button("Remove item " + (index + 1), false, () -> {
@@ -600,7 +606,29 @@ public final class MainActivity extends Activity {
                 else if (phone.getText().toString().equals(previous)) phone.setText("");
             }
         });
-        panel.addView(label(fields[2] + "   " + ReportData.text(draft, "Report date"), 15, INK, true));
+        String date = fields[2];
+        EditText editor = input(panel, date + " (dd/MM/yyyy)", ReportData.text(draft, date),
+                InputType.TYPE_CLASS_DATETIME | InputType.TYPE_DATETIME_VARIATION_DATE, false, null,
+                value -> ReportData.put(draft, date + " override", value));
+        LinearLayout actions = new LinearLayout(this);
+        panel.addView(actions);
+        actions.addView(button("Pick date", false, () -> {
+            java.util.Calendar day = java.util.Calendar.getInstance();
+            SimpleDateFormat format = new SimpleDateFormat("dd/MM/yyyy", Locale.UK);
+            format.setLenient(false);
+            try { day.setTime(format.parse(editor.getText().toString())); }
+            catch (java.text.ParseException ignored) { }
+            new android.app.DatePickerDialog(this, (picker, year, month, number) -> {
+                day.set(year, month, number);
+                editor.setText(format.format(day.getTime()));
+            }, day.get(java.util.Calendar.YEAR), day.get(java.util.Calendar.MONTH),
+                    day.get(java.util.Calendar.DAY_OF_MONTH)).show();
+        }));
+        actions.addView(button("Use report date", false, () -> {
+            editor.setText(ReportData.text(draft, "Report date"));
+            draft.remove(date + " override");
+            changed();
+        }));
     }
 
     private void checkUpdates() {
@@ -833,7 +861,7 @@ public final class MainActivity extends Activity {
             String property = target[3];
             JSONObject row = index < 0 ? null : rows.optJSONObject(index);
             String current = row == null ? "" : row.optString(property);
-            editPreviewText(preview, target[1] + " — " + property, current, property.equals("remark"),
+            editPreviewText(preview, target[1] + " — " + property, current, !property.equals("quantity") && !property.equals("description"),
                     property.equals("quantity"), false,
                     property.equals("description") ? catalog : property.equals("remark") ? brands : null, value -> {
                         if (row != null) ReportData.put(row, property, value);
@@ -846,7 +874,16 @@ public final class MainActivity extends Activity {
             return;
         }
         String target = id.substring(2);
-        String key = target.equals("Technician date") || target.equals("Engineer date") ? "Report date" : target;
+        if (target.equals("Technician date") || target.equals("Engineer date")) {
+            editPreviewText(preview, target + " (clear to use report date)", ReportData.text(draft, target),
+                    false, false, false, null, value -> {
+                        if (value.isEmpty()) draft.remove(target + " override");
+                        else if (!value.equals(ReportData.text(draft, target)))
+                            ReportData.put(draft, target + " override", value);
+                    }, null);
+            return;
+        }
+        String key = target;
         String[] fields = key.equals("Technician name") ? ReportData.TECH_FIELDS
                 : key.equals("Engineer name") ? ReportData.ENG_FIELDS : null;
         java.util.Map<String,String> book = fields == null ? null : contacts(fields);

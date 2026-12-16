@@ -7,7 +7,7 @@ import org.json.JSONObject;
 final class ReportData {
     static final String[] TABS = {"Details", "Checklist", "Materials", "Remarks", "Photos", "Sign-off"};
     static final String[] DETAILS = {"Report date", "Serial number", "Client name", "Facility / building name", "Type of facility", "Location"};
-    static final String[] MATERIAL_SECTIONS = {"Material existing", "Material replaced", "Material required"};
+    static final String[] MATERIAL_SECTIONS = {"Material existing", "Material required", "Material replaced"};
     static final String[][] CHECKS = {
         {"Type of job", "Installation", "Rectification", "Testing & commissioning", "Emergency call", "Maintenance"},
         {"Visit", "1st visit", "2nd visit", "3rd visit", "4th visit"},
@@ -69,7 +69,7 @@ final class ReportData {
     }
 
     static String text(JSONObject object, String key) {
-        if (TECH_FIELDS[2].equals(key) || ENG_FIELDS[2].equals(key)) key = DETAILS[0];
+        if (TECH_FIELDS[2].equals(key) || ENG_FIELDS[2].equals(key)) return object.optString(key + " override", object.optString(DETAILS[0])).trim();
         return object.optString(key).trim();
     }
 

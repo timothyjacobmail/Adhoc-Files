@@ -31,9 +31,10 @@ final class PdfPreview extends Dialog {
     private final PageView preview;
     private final TextView pageLabel;
     private final Button previous, next, place;
-    private Bitmap page;
+    private final android.util.LruCache<Integer, Bitmap> pages = new android.util.LruCache<>(3);
     private int index, pageWidth, pageHeight;
     private SignaturePlacement placement;
+    private final SignaturePlacement clientSlot;
 
     PdfPreview(Activity activity, File file, Bitmap ink, SignaturePlacement saved,
                SignaturePlacement defaultPlacement, Consumer<SignaturePlacement> remember,
@@ -41,6 +42,7 @@ final class PdfPreview extends Dialog {
                BiConsumer<String, PdfPreview> edit) throws IOException {
         super(activity, android.R.style.Theme_Material_Light_NoActionBar);
         this.file = file;
+        clientSlot = defaultPlacement;
         this.ink = ink;
         this.fields = fields;
         this.edit = edit;
@@ -91,9 +93,16 @@ final class PdfPreview extends Dialog {
 
         place = button("Move signature to this page", this::placeOnPage);
         if (ink != null) {
-            root.addView(place);
+            LinearLayout moves = new LinearLayout(activity);
+            root.addView(moves);
+            place.setText("Move here");
+            moves.addView(place, new LinearLayout.LayoutParams(0, -2, 1));
+            moves.addView(button("Move to last page", () -> {
+                showPage(renderer.getPageCount() - 1);
+                placeOnPage();
+            }), new LinearLayout.LayoutParams(0, -2, 1));
             TextView hint = new TextView(activity);
-            hint.setText("Drag the signature to move it. Pinch it to resize.");
+            hint.setText("Drag to an edge to scroll. Pinch the signature to resize.");
             root.addView(hint);
         }
 
@@ -113,8 +122,9 @@ final class PdfPreview extends Dialog {
         setContentView(root);
         root.requestApplyInsets();
         setOnDismissListener(ignored -> {
+            preview.removeCallbacks(preview.autoScroll);
             renderer.close();
-            if (page != null) page.recycle();
+            pages.evictAll();
             if (ink != null) ink.recycle();
             file.delete();
         });
@@ -131,6 +141,7 @@ final class PdfPreview extends Dialog {
         if (page != index || viewport == null) return;
         preview.zoom = viewport[0];
         preview.panX = viewport[1];
+        preview.pending = -1;
         preview.panY = viewport[2];
         preview.invalidate();
     }
@@ -151,34 +162,48 @@ final class PdfPreview extends Dialog {
 
     private void showPage(int requested) {
         if (requested < 0 || requested >= renderer.getPageCount()) return;
-        Bitmap rendered = null;
-        try (PdfRenderer.Page source = renderer.openPage(requested)) {
-            int width = source.getWidth(), height = source.getHeight();
-            rendered = Bitmap.createBitmap(width * 2, height * 2, Bitmap.Config.ARGB_8888);
-            rendered.eraseColor(Color.WHITE);
-            source.render(rendered, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-            if (page != null) page.recycle();
-            page = rendered;
-            pageWidth = width;
-            pageHeight = height;
-            index = requested;
-        } catch (RuntimeException error) {
-            if (rendered != null) rendered.recycle();
-            Toast.makeText(getContext(), "Could not render that page", Toast.LENGTH_LONG).show();
-            return;
+        if (pageWidth == 0) {
+            try (PdfRenderer.Page source = renderer.openPage(0)) {
+                pageWidth = source.getWidth();
+                pageHeight = source.getHeight();
+            }
         }
+        selectPage(requested);
+        preview.fitPage();
+        preview.pending = requested;
+    }
+
+    private Bitmap render(int number) {
+        Bitmap bitmap = pages.get(number);
+        if (bitmap == null) {
+            try (PdfRenderer.Page source = renderer.openPage(number)) {
+                bitmap = Bitmap.createBitmap(pageWidth * 2, pageHeight * 2, Bitmap.Config.ARGB_8888);
+                bitmap.eraseColor(Color.WHITE);
+                source.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                pages.put(number, bitmap);
+            }
+        }
+        return bitmap;
+    }
+
+    private void selectPage(int number) {
+        index = number;
         pageLabel.setText("Page " + (index + 1) + " of " + renderer.getPageCount());
         previous.setEnabled(index > 0);
         next.setEnabled(index + 1 < renderer.getPageCount());
         updatePlacementControls();
-        preview.fitPage();
-        preview.invalidate();
     }
 
     private void placeOnPage() {
         float width = placement == null ? 110 : placement.width;
-        placement = new SignaturePlacement(index, (pageWidth - width) / 2f,
-                (pageHeight - width * aspect()) / 2f, width).fit(pageWidth, pageHeight, aspect());
+        if (clientSlot != null && clientSlot.page == index) {
+            placement = clientSlot;
+        } else {
+            placement = new SignaturePlacement(index, (pageWidth - width) / 2f,
+                    (pageHeight - width * aspect()) / 2f, width).fit(pageWidth, pageHeight, aspect());
+        }
+        preview.fitPage();
+        preview.pending = index;
         updatePlacementControls();
         preview.invalidate();
     }
@@ -202,6 +227,38 @@ final class PdfPreview extends Dialog {
         private float downX, downY;
         private float zoom = 1f, panX, panY, startPanX, startPanY;
         private float pinchSpan;
+        private int pending = -1;
+        private float dragX, dragY;
+
+        private float stride() { return (pageHeight + 10) * scale; }
+
+        private int pageAt(float screenY) {
+            return Math.max(0, Math.min(renderer.getPageCount() - 1,
+                    (int) ((screenY - panY + 5 * scale) / stride())));
+        }
+
+        private void moveInk() {
+            int number = pageAt(dragY);
+            placement = new SignaturePlacement(number, (dragX - offsetX - paper.left) / scale,
+                    (dragY - offsetY - panY - number * stride()) / scale, placement.width)
+                    .fit(pageWidth, pageHeight, aspect());
+            updatePlacementControls();
+            invalidate();
+        }
+
+        private final Runnable autoScroll = new Runnable() {
+            public void run() {
+                if (!dragging || !isAttachedToWindow()) return;
+                float before = panY;
+                if (dragY < dp(48)) panY += dp(9);
+                else if (dragY > getHeight() - dp(48)) panY -= dp(9);
+                clampPan(pageWidth * scale, pageHeight * scale);
+                if (panY != before) {
+                    moveInk();
+                    postOnAnimation(this);
+                }
+            }
+        };
 
         PageView(Activity context) {
             super(context);
@@ -209,25 +266,43 @@ final class PdfPreview extends Dialog {
         }
 
         @Override protected void onDraw(Canvas canvas) {
-            if (page == null) return;
+            if (getWidth() == 0 || getHeight() == 0 || pageWidth == 0) return;
             scale = baseScale() * zoom;
             float width = pageWidth * scale, height = pageHeight * scale;
+            if (pending >= 0) {
+                panY = -pending * stride();
+                if (placement != null && placement.page == pending && ink != null) {
+                    float bottom = (placement.y + placement.width * aspect()) * scale;
+                    panY -= Math.max(0, bottom + dp(18) - getHeight());
+                }
+                pending = -1;
+            }
             clampPan(width, height);
-            float left = (getWidth() - width) / 2 + panX, top = (getHeight() - height) / 2 + panY;
-            paper.set(left, top, left + width, top + height);
-            canvas.drawBitmap(page, null, paper, paint);
+            int current = pageAt(getHeight() / 2f);
+            if (current != index) selectPage(current);
+            float left = (getWidth() - width) / 2 + panX;
+            signature.setEmpty();
+            canvas.drawColor(Color.rgb(215, 222, 224));
+            for (int number = pageAt(0); number <= pageAt(getHeight()); number++) {
+                float top = panY + number * stride();
+                paper.set(left, top, left + width, top + height);
+                drawSheet(canvas, number, left, top);
+            }
+        }
+
+        private void drawSheet(Canvas canvas, int number, float left, float top) {
+            canvas.drawBitmap(render(number), null, paper, paint);
             paint.setColor(Color.argb(52, 0, 112, 96));
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(0.65f);
             for (PreviewField field : fields) {
-                if (field.page != index || field.id.startsWith("c:")) continue;
+                if (field.page != number || field.id.startsWith("c:")) continue;
                 RectF bounds = field.bounds;
                 canvas.drawRect(left + bounds.left * scale, top + bounds.top * scale,
                         left + bounds.right * scale, top + bounds.bottom * scale, paint);
             }
             paint.setStyle(Paint.Style.FILL);
-            signature.setEmpty();
-            if (ink == null || placement == null || placement.page != index) return;
+            if (ink == null || placement == null || placement.page != number) return;
             float x = left + placement.x * scale, y = top + placement.y * scale;
             float size = placement.width * scale;
             signature.set(x, y, x + size, y + size * aspect());
@@ -241,14 +316,14 @@ final class PdfPreview extends Dialog {
 
         private float baseScale() {
             if (pageWidth == 0 || pageHeight == 0) return 0;
-            return Math.min((float) getWidth() / pageWidth, (float) getHeight() / pageHeight);
+            return (float) getWidth() / pageWidth;
         }
 
         private void clampPan(float width, float height) {
             float rangeX = Math.max(0, (width - getWidth()) / 2);
-            float rangeY = Math.max(0, (height - getHeight()) / 2);
+            float rangeY = Math.max(0, (renderer.getPageCount() - 1) * stride() + height - getHeight());
             panX = Math.max(-rangeX, Math.min(rangeX, panX));
-            panY = Math.max(-rangeY, Math.min(rangeY, panY));
+            panY = Math.max(-rangeY, Math.min(0, panY));
         }
 
         private void zoomBy(float factor, float focusX, float focusY) {
@@ -256,7 +331,7 @@ final class PdfPreview extends Dialog {
             if (nextZoom < 1.01f) nextZoom = 1f;
             float ratio = nextZoom / zoom;
             panX = (focusX - getWidth() / 2f) * (1 - ratio) + panX * ratio;
-            panY = (focusY - getHeight() / 2f) * (1 - ratio) + panY * ratio;
+            panY = focusY * (1 - ratio) + panY * ratio;
             zoom = nextZoom;
             invalidate();
         }
@@ -281,7 +356,7 @@ final class PdfPreview extends Dialog {
                 pinchSpan = span(event);
                 float x = (event.getX(0) + event.getX(1)) / 2;
                 float y = (event.getY(0) + event.getY(1)) / 2;
-                scalingSignature = placement != null && placement.page == index && signature.contains(x, y);
+                scalingSignature = placement != null && signature.contains(x, y);
                 return true;
             }
             if (pinched) {
@@ -293,7 +368,7 @@ final class PdfPreview extends Dialog {
                         float width = Math.max(16, Math.min(241, placement.width * factor));
                         float x = placement.x + (placement.width - width) / 2;
                         float y = placement.y + (placement.width - width) * aspect() / 2;
-                        placement = new SignaturePlacement(index, x, y, width).fit(pageWidth, pageHeight, aspect());
+                        placement = new SignaturePlacement(placement.page, x, y, width).fit(pageWidth, pageHeight, aspect());
                         updatePlacementControls();
                         invalidate();
                     } else {
@@ -305,7 +380,7 @@ final class PdfPreview extends Dialog {
             }
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    if (!paper.contains(event.getX(), event.getY())) return false;
+                    if (scale <= 0) return false;
                     downX = event.getX();
                     downY = event.getY();
                     dragging = signature.contains(event.getX(), event.getY());
@@ -320,7 +395,7 @@ final class PdfPreview extends Dialog {
                 case MotionEvent.ACTION_MOVE:
                     if (!dragging) {
                         float dx = event.getX() - downX, dy = event.getY() - downY;
-                        if (zoom > 1 && (panning || Math.hypot(dx, dy) >= dp(8))) {
+                        if (panning || Math.hypot(dx, dy) >= dp(8)) {
                             panning = true;
                             panX = startPanX + dx;
                             panY = startPanY + dy;
@@ -329,16 +404,19 @@ final class PdfPreview extends Dialog {
                         }
                         return true;
                     }
-                    placement = new SignaturePlacement(index, (event.getX() - offsetX - paper.left) / scale,
-                            (event.getY() - offsetY - paper.top) / scale, placement.width)
-                            .fit(pageWidth, pageHeight, aspect());
-                    invalidate();
+                    dragX = event.getX();
+                    dragY = event.getY();
+                    moveInk();
+                    removeCallbacks(autoScroll);
+                    postOnAnimation(autoScroll);
                     return true;
                 case MotionEvent.ACTION_UP:
                     if (!dragging && !panning && Math.hypot(event.getX() - downX, event.getY() - downY) < dp(12)) {
-                        float x = (event.getX() - paper.left) / scale, y = (event.getY() - paper.top) / scale;
+                        int tapped = pageAt(event.getY());
+                        float x = (event.getX() - paper.left) / scale;
+                        float y = (event.getY() - panY - tapped * stride()) / scale;
                         for (PreviewField field : fields) {
-                            if (field.page == index && field.bounds.contains(x, y)) {
+                            if (field.page == tapped && field.bounds.contains(x, y)) {
                                 edit.accept(field.id, PdfPreview.this);
                                 break;
                             }
