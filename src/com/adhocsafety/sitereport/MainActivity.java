@@ -221,10 +221,11 @@ public final class MainActivity extends Activity {
 
     private void showTab(int selected, int position) {
         View focused = getCurrentFocus();
-        if (focused != null && selected != tab) {
+        if (focused != null && (selected != tab || editing.isEmpty())) {
             ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(focused.getWindowToken(), 0);
             focused.clearFocus();
         }
+        if (selected != tab) editing = "";
         tab = selected;
         nav.removeAllViews();
         for (int i = 0; i < ReportData.TABS.length; i++) {
@@ -235,6 +236,7 @@ public final class MainActivity extends Activity {
             if (i == tab) tabScroll.post(() -> tabScroll.smoothScrollTo(item.getLeft() - dp(8), 0));
         }
         content.removeAllViews();
+        scroll.post(() -> scroll.scrollTo(0, position));
         switch (tab) {
             case 0: details(); break;
             case 1: checklist(); break;
@@ -244,7 +246,6 @@ public final class MainActivity extends Activity {
             case 5: signoff(); break;
             default: throw new IllegalStateException("Unknown section");
         }
-        scroll.post(() -> scroll.scrollTo(0, position));
     }
 
     private void refresh() { showTab(tab, scroll.getScrollY()); }
@@ -263,7 +264,7 @@ public final class MainActivity extends Activity {
     private EditText input(LinearLayout parent, String name, String value, int type,
                            boolean multiline, ArrayList<String> suggestions, Consumer<String> update) {
         TextView caption = label(name, 13, INK, true);
-        caption.setPadding(0, dp(8), 0, 0);
+        caption.setPadding(0, dp(12), 0, 0);
         parent.addView(caption);
         EditText view;
         if (suggestions != null) {
@@ -273,6 +274,12 @@ public final class MainActivity extends Activity {
         }
         view.setTextColor(INK);
         view.setTextSize(16);
+        GradientDrawable surface = background(Color.rgb(247, 250, 249), 8);
+        surface.setStroke(dp(1), Color.rgb(190, 207, 204));
+        view.setBackground(surface);
+        view.setPadding(dp(10), dp(9), dp(10), dp(9));
+        view.setOnFocusChangeListener((v, active) ->
+                surface.setStroke(dp(active ? 2 : 1), active ? TEAL : Color.rgb(190, 207, 204)));
         view.setInputType(type | (multiline ? InputType.TYPE_TEXT_FLAG_MULTI_LINE : 0));
         view.setSingleLine(!multiline);
         if (multiline) view.setMinLines(2);
@@ -310,6 +317,7 @@ public final class MainActivity extends Activity {
         LinearLayout panel = card("Report details");
         field(panel, ReportData.DETAILS[0], InputType.TYPE_CLASS_DATETIME | InputType.TYPE_DATETIME_VARIATION_DATE);
         for (int i = 1; i < ReportData.DETAILS.length; i++) {
+            if (i == 2) panel = card("Client and site");
             field(panel, ReportData.DETAILS[i], InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         }
     }
@@ -319,7 +327,10 @@ public final class MainActivity extends Activity {
         JSONObject selected = ReportData.object(draft, "checks");
         for (int group = 0; group < ReportData.CHECKS.length; group++) {
             String[] options = ReportData.CHECKS[group];
-            LinearLayout panel = card(options[0]);
+            LinearLayout panel = card("");
+            final int groupIndex = group;
+            TextView count = section(panel, options[0], selectionCount(group, selected));
+            if (folded.contains(options[0])) continue;
             for (int index = 1; index < options.length; index++) {
                 String key = group + ":" + index;
                 CheckBox check = new CheckBox(this);
@@ -351,6 +362,7 @@ public final class MainActivity extends Activity {
                 toggle.run();
                 check.setOnCheckedChangeListener((view, value) -> {
                     ReportData.put(selected, key, value);
+                    count.setText(selectionCount(groupIndex, selected));
                     if (key.equals("5:6")) refresh();
                     else toggle.run();
                     changed();
@@ -370,39 +382,154 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("Cancel", null).show();
     }
 
+    private final java.util.Set<String> folded = new java.util.HashSet<>();
+    private String editing = "";
+    private int activeIndex = -1;
+
+    private LinearLayout row(LinearLayout parent) {
+        LinearLayout line = new LinearLayout(this);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        parent.addView(line, new LinearLayout.LayoutParams(-1, -2));
+        return line;
+    }
+
+    private void share(LinearLayout line, View child, float weight) {
+        line.addView(child, new LinearLayout.LayoutParams(0, -2, weight));
+    }
+
+    private TextView section(LinearLayout panel, String title, String count) {
+        LinearLayout head = row(panel);
+        head.setMinimumHeight(dp(48));
+        boolean closed = folded.contains(title);
+        TextView arrow = label(closed ? "›" : "⌄", 22, TEAL, true);
+        head.addView(arrow, dp(24), -2);
+        share(head, label(title, 17, INK, true), 1);
+        TextView total = label(count, 14, TEAL, true);
+        total.setPadding(dp(6), 0, 0, 0);
+        head.addView(total);
+        head.setFocusable(true);
+        head.setOnClickListener(v -> {
+            if (closed) folded.remove(title);
+            else folded.add(title);
+            if (editing.equals(title)) editing = "";
+            refresh();
+        });
+        return total;
+    }
+
+    private String selectionCount(int group, JSONObject selected) {
+        int count = 0;
+        for (int i = 1; i < ReportData.CHECKS[group].length; i++)
+            if (selected.optBoolean(group + ":" + i)) count++;
+        return count + " selected";
+    }
+
+    private void summary(LinearLayout panel, String key, int index, String title, String note, String qty) {
+        View divider = new View(this);
+        divider.setBackgroundColor(PAPER);
+        panel.addView(divider, -1, dp(1));
+        LinearLayout line = row(panel);
+        line.setMinimumHeight(dp(56));
+        line.setPadding(0, dp(10), 0, dp(10));
+        line.addView(label((index + 1) + ".  ", 14, TEAL, true));
+        LinearLayout text = column();
+        share(line, text, 1);
+        TextView name = label(title, 16, INK, true);
+        name.setMaxLines(2);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        text.addView(name);
+        if (!note.isEmpty()) {
+            TextView detail = label(note, 14, Color.rgb(77, 99, 108), false);
+            detail.setMaxLines(1);
+            detail.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            text.addView(detail);
+        }
+        if (qty != null) {
+            TextView amount = label(qty.isEmpty() ? "Qty —" : "Qty " + qty, 15, TEAL, true);
+            amount.setMaxWidth(dp(105));
+            amount.setPadding(dp(8), 0, 0, 0);
+            line.addView(amount);
+        }
+        line.addView(label("  ✎", 18, TEAL, false));
+        line.setFocusable(true);
+        line.setOnClickListener(v -> editEntry(key, index));
+    }
+
+    private void editEntry(String key, int index) {
+        editing = key;
+        activeIndex = index;
+        refresh();
+    }
+
+    private void focusEntry(EditText field) {
+        field.post(() -> {
+            if (!field.isAttachedToWindow()) return;
+            field.requestFocus();
+            field.setSelection(field.length());
+            android.graphics.Rect bounds = new android.graphics.Rect();
+            field.getDrawingRect(bounds);
+            scroll.offsetDescendantRectToMyCoords(field, bounds);
+            scroll.scrollTo(0, bounds.top - dp(72));
+            ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(field, 0);
+        });
+    }
+
+    private void entryActions(LinearLayout panel, JSONArray entries, int index, String noun) {
+        LinearLayout actions = row(panel);
+        share(actions, button("Remove " + noun, false, () -> {
+            entries.remove(index);
+            changed();
+            editEntry("", -1);
+        }), 1);
+        share(actions, button("Done", false, () -> editEntry("", -1)), 1);
+    }
+
     private void materials() {
         for (String name : ReportData.MATERIAL_SECTIONS) {
             JSONArray rows = ReportData.array(draft, name);
-            LinearLayout panel = card(name);
+            LinearLayout panel = card("");
+            section(panel, name, rows.length() + (rows.length() == 1 ? " item" : " items"));
+            if (folded.contains(name)) continue;
             for (int index = 0; index < rows.length(); index++) {
-                final int rowIndex = index;
-                JSONObject row = rows.optJSONObject(index);
-                if (row == null) continue;
-                TextView heading = label("Item " + (index + 1), 15, TEAL, true);
-                heading.setPadding(0, dp(12), 0, 0);
-                panel.addView(heading);
-                input(panel, "Description", row.optString("description"), InputType.TYPE_CLASS_TEXT,
-                        false, catalog, value -> ReportData.put(row, "description", value));
-                input(panel, "Quantity", row.optString("quantity"), InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL,
-                        false, null, value -> ReportData.put(row, "quantity", value));
+                JSONObject item = rows.optJSONObject(index);
+                if (item == null) continue;
+                String desc = item.optString("description").trim();
+                String qty = item.optString("quantity").trim();
+                if (!editing.equals(name) || activeIndex != index) {
+                    ArrayList<String> notes = new ArrayList<>();
+                    for (String key : new String[]{"remark", "Observation", "Reason for damage"}) {
+                        String value = item.optString(key).trim();
+                        if (!value.isEmpty()) notes.add(value);
+                    }
+                    summary(panel, name, index, desc.isEmpty() ? "Add description" : desc,
+                            String.join(" · ", notes), qty);
+                    continue;
+                }
+                EditText description = input(panel, "Item " + (index + 1) + " description",
+                        item.optString("description"), InputType.TYPE_CLASS_TEXT, false, catalog,
+                        value -> ReportData.put(item, "description", value));
+                LinearLayout fields = row(panel);
+                LinearLayout quantity = column(), remark = column();
+                share(fields, quantity, 1);
+                share(fields, remark, 2);
+                remark.setPadding(dp(10), 0, 0, 0);
+                input(quantity, "Quantity", qty, InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL,
+                        false, null, value -> ReportData.put(item, "quantity", value));
+                input(remark, "Remark", item.optString("remark"), InputType.TYPE_CLASS_TEXT,
+                        true, brands, value -> ReportData.put(item, "remark", value)).setMinLines(1);
                 if (name.equals("Material replaced")) {
                     for (String key : new String[]{"Observation", "Reason for damage"}) {
-                        input(panel, key, row.optString(key), InputType.TYPE_CLASS_TEXT,
-                                true, null, value -> ReportData.put(row, key, value));
+                        input(panel, key, item.optString(key), InputType.TYPE_CLASS_TEXT,
+                                true, null, value -> ReportData.put(item, key, value));
                     }
                 }
-                input(panel, "Remark", row.optString("remark"), InputType.TYPE_CLASS_TEXT,
-                        true, brands, value -> ReportData.put(row, "remark", value));
-                panel.addView(button("Remove item " + (index + 1), false, () -> {
-                    rows.remove(rowIndex);
-                    changed();
-                    refresh();
-                }));
+                entryActions(panel, rows, index, "item");
+                focusEntry(description);
             }
-            panel.addView(button("Add material", true, () -> {
+            panel.addView(button("+ Add material", true, () -> {
                 rows.put(new JSONObject());
                 changed();
-                refresh();
+                editEntry(name, rows.length() - 1);
             }));
         }
     }
@@ -412,38 +539,49 @@ public final class MainActivity extends Activity {
         LinearLayout panel = card("Work to be carried out and remarks");
         for (int index = 0; index < comments.length(); index++) {
             int entry = index;
-            input(panel, "Remark " + (entry + 1), comments.optString(index), InputType.TYPE_CLASS_TEXT,
-                    true, null, value -> ReportData.put(comments, entry, value));
-            panel.addView(button("Remove remark " + (entry + 1), false, () -> {
-                comments.remove(entry);
-                changed();
-                refresh();
-            }));
+            String value = comments.optString(index);
+            if (editing.equals("comments") && activeIndex == index) {
+                focusEntry(input(panel, "Remark " + (entry + 1), value, InputType.TYPE_CLASS_TEXT,
+                        true, null, text -> ReportData.put(comments, entry, text)));
+                entryActions(panel, comments, entry, "remark");
+            } else {
+                summary(panel, "comments", index, value.trim().isEmpty() ? "Add remark" : value, "", null);
+            }
         }
-        panel.addView(button("Add remark", true, () -> {
+        panel.addView(button("+ Add remark", true, () -> {
             comments.put("");
             changed();
-            refresh();
+            editEntry("comments", comments.length() - 1);
         }));
     }
 
     private void photos() {
         LinearLayout panel = card("Site photos");
-        panel.addView(button("Choose photos", true, () -> {
+        LinearLayout actions = row(panel);
+        share(actions, button("Choose photos", true, () -> {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*");
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
             launch(intent, GALLERY);
-        }));
-        panel.addView(button("Take photo", false, this::capturePhoto));
+        }), 1);
+        share(actions, button("Take photo", false, this::capturePhoto), 1);
+        LinearLayout pair = null;
         JSONArray photos = ReportData.array(draft, "photos");
         for (int index = 0; index < photos.length(); index++) {
             int entry = index;
             String file = photos.optString(index);
-            ImageView image = preview(file, 175);
+            if (index % 2 == 0) pair = row(panel);
+            LinearLayout tile = column();
+            tile.setPadding(dp(3), dp(10), dp(3), 0);
+            share(pair, tile, 1);
+            if (index % 2 == 0 && index == photos.length() - 1) share(pair, new View(this), 1);
+            ImageView image = preview(file, 150);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            image.setOnClickListener(v -> new AlertDialog.Builder(this)
+                    .setView(preview(file, 360)).setPositiveButton("Close", null).show());
             image.setContentDescription("Site photo " + (index + 1));
-            panel.addView(image);
-            panel.addView(button("Remove photo " + (index + 1), false, () -> {
+            tile.addView(image);
+            tile.addView(button("Remove " + (index + 1), false, () -> {
                 photos.remove(entry);
                 if (saveDraft()) new File(attachments, file).delete();
                 refresh();
@@ -552,12 +690,13 @@ public final class MainActivity extends Activity {
         input(card("PDF header"), "Emergency contact", settings.getString("emergency", ""),
                 InputType.TYPE_CLASS_PHONE, false, null,
                 value -> settings.edit().putString("emergency", value).apply());
-        person(card("Prepared by technician"), ReportData.TECH_FIELDS);
-        person(card("Checked & verified by engineer"), ReportData.ENG_FIELDS);
+        person(card("Technician"), ReportData.TECH_FIELDS);
+        person(card("Verifying engineer"), ReportData.ENG_FIELDS);
         LinearLayout panel = card("Client acknowledgement");
         field(panel, ReportData.CLIENT_FIELDS[0], InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         field(panel, ReportData.CLIENT_FIELDS[1], InputType.TYPE_CLASS_PHONE);
         field(panel, ReportData.CLIENT_FIELDS[2], InputType.TYPE_CLASS_DATETIME | InputType.TYPE_DATETIME_VARIATION_DATE);
+        panel = card("Client signature");
         String filename = ReportData.text(draft, "signature");
         if (!filename.isEmpty()) {
             ImageView image = preview(filename, 120);
@@ -612,7 +751,7 @@ public final class MainActivity extends Activity {
                 value -> ReportData.put(draft, date + " override", value));
         LinearLayout actions = new LinearLayout(this);
         panel.addView(actions);
-        actions.addView(button("Pick date", false, () -> {
+        share(actions, button("Pick date", false, () -> {
             java.util.Calendar day = java.util.Calendar.getInstance();
             SimpleDateFormat format = new SimpleDateFormat("dd/MM/yyyy", Locale.UK);
             format.setLenient(false);
@@ -623,12 +762,12 @@ public final class MainActivity extends Activity {
                 editor.setText(format.format(day.getTime()));
             }, day.get(java.util.Calendar.YEAR), day.get(java.util.Calendar.MONTH),
                     day.get(java.util.Calendar.DAY_OF_MONTH)).show();
-        }));
-        actions.addView(button("Use report date", false, () -> {
+        }), 1);
+        share(actions, button("Use report date", false, () -> {
             editor.setText(ReportData.text(draft, "Report date"));
             draft.remove(date + " override");
             changed();
-        }));
+        }), 1);
     }
 
     private void checkUpdates() {
@@ -1019,6 +1158,8 @@ public final class MainActivity extends Activity {
                     remember(ReportData.TECH_FIELDS);
                     remember(ReportData.ENG_FIELDS);
                     draft = newDraft();
+                    folded.clear();
+                    editing = "";
                     if (saveDraft()) {
                         File[] files = attachments.listFiles();
                         if (files != null) for (File file : files) file.delete();
