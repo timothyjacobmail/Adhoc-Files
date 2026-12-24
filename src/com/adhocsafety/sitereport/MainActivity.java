@@ -56,7 +56,7 @@ public final class MainActivity extends Activity {
     private static final int INK = Color.rgb(16, 41, 56);
     private static final int TEAL = Color.rgb(0, 112, 96);
     private static final int PAPER = Color.rgb(239, 244, 243);
-    private static final int GALLERY = 1, CAMERA = 2, PDF = 3;
+    private static final int GALLERY = 1, CAMERA = 2, EXPORT_FOLDER = 3;
     private final Handler handler = new Handler();
     private final Runnable persist = this::saveDraft;
     private final ArrayList<String> catalog = new ArrayList<>();
@@ -84,6 +84,7 @@ public final class MainActivity extends Activity {
         loadSuggestions("brands.txt", brands);
         tab = state == null ? 0 : state.getInt("tab");
 
+        if (state != null) { exportPdf = state.getBoolean("pdf",true); exportWord = state.getBoolean("word",true); }
         buildShell();
         if (state == null) checkUpdates();
         showTab(tab, 0);
@@ -107,7 +108,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
-        state.putInt("tab", tab);
+        state.putInt("tab", tab); state.putBoolean("pdf",exportPdf); state.putBoolean("word",exportWord);
         super.onSaveInstanceState(state);
     }
 
@@ -213,7 +214,7 @@ public final class MainActivity extends Activity {
         LinearLayout footer = new LinearLayout(this);
         footer.setPadding(dp(10), dp(4), dp(10), dp(4));
         footer.setBackgroundColor(Color.WHITE);
-        footer.addView(button("Export PDF", true, this::choosePdf), new LinearLayout.LayoutParams(-1, -2));
+        footer.addView(button("Export report", true, this::choosePdf), new LinearLayout.LayoutParams(-1, -2));
         root.addView(footer);
         setContentView(root);
         root.requestApplyInsets();
@@ -623,8 +624,8 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (result != RESULT_OK) return;
-        if (request == PDF && data != null && data.getData() != null) {
-            writePdf(data.getData());
+        if (request == EXPORT_FOLDER && data != null && data.getData() != null) {
+            folderChosen(data.getData());
         } else if (request == GALLERY && data != null) {
             ClipData clips = data.getClipData();
             ArrayList<Uri> selected = new ArrayList<>();
@@ -687,7 +688,7 @@ public final class MainActivity extends Activity {
 
     private void signoff() {
         android.content.SharedPreferences settings = getSharedPreferences("export", MODE_PRIVATE);
-        input(card("PDF header"), "Emergency contact", settings.getString("emergency", ""),
+        input(card("Report header"), "Emergency contact", settings.getString("emergency", ""),
                 InputType.TYPE_CLASS_PHONE, false, null,
                 value -> settings.edit().putString("emergency", value).apply());
         person(card("Technician"), ReportData.TECH_FIELDS);
@@ -934,7 +935,7 @@ public final class MainActivity extends Activity {
                     }
                     try {
                         PdfPreview preview = new PdfPreview(this, rendered, previewInk, SignaturePlacement.read(snapshot),
-                                fallback, this::savePlacement, this::choosePdfDestination,
+                                fallback, this::savePlacement, this::exportOptions,
                                 fields, initialPage, this::editPreviewField);
                         preview.show();
                         preview.restoreViewport(initialPage, viewport);
@@ -1084,70 +1085,118 @@ public final class MainActivity extends Activity {
         saveDraft();
     }
 
-    private void choosePdfDestination() {
-        String name = ReportData.text(draft, "Facility / building name");
-        if (name.isEmpty()) name = ReportData.text(draft, "Client name");
-        String filename = name.isEmpty() ? "Site report.pdf" : "Site report - " + name.replaceAll("[/\\\\:*?\"<>|]", "-") + ".pdf";
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/pdf");
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.putExtra(Intent.EXTRA_TITLE, filename);
-        launch(intent, PDF);
+    private boolean exportPdf = true, exportWord = true;
+
+    private void exportOptions() {
+        LinearLayout panel = column();
+        panel.setPadding(dp(20),dp(10),dp(20),dp(8));
+        CheckBox pdf = new CheckBox(this), word = new CheckBox(this);
+        pdf.setText("PDF document");
+        word.setText("Word document (.docx)");
+        for (CheckBox box : new CheckBox[]{pdf,word}) {
+            box.setMinHeight(dp(48));
+            box.setChecked(true);
+            panel.addView(box);
+        }
+        String saved = getSharedPreferences("export", MODE_PRIVATE).getString("tree","");
+        Uri tree = saved.isEmpty() ? null : Uri.parse(saved);
+        if (tree != null) {
+            panel.addView(label("Folder  " + tree.getLastPathSegment(),14,INK,false));
+        }
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Export report").setView(panel)
+                .setNegativeButton("Cancel",null).setPositiveButton("Save both files",null).create();
+        if (tree != null) dialog.setButton(AlertDialog.BUTTON_NEUTRAL,"Change folder",
+                (d,w) -> pickFolder(pdf.isChecked(),word.isChecked()));
+        dialog.show();
+        Button save = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        for (CheckBox box : new CheckBox[]{pdf,word}) box.setOnCheckedChangeListener((v,on) -> {
+            boolean any = pdf.isChecked() || word.isChecked();
+            save.setEnabled(any);
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(any);
+            save.setText(pdf.isChecked() && word.isChecked() ? "Save both files" :
+                    pdf.isChecked() ? "Save PDF" : word.isChecked() ? "Save Word" : "Save");
+        });
+        save.setOnClickListener(v -> {
+            dialog.dismiss();
+            if (tree == null) pickFolder(pdf.isChecked(),word.isChecked());
+            else exportFiles(tree,pdf.isChecked(),word.isChecked());
+        });
     }
 
-    private void writePdf(Uri destination) {
+    private void pickFolder(boolean pdf, boolean word) {
+        exportPdf = pdf;
+        exportWord = word;
+        launch(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), EXPORT_FOLDER);
+    }
+
+    private void folderChosen(Uri tree) {
+        try {
+            int flags = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+            getContentResolver().takePersistableUriPermission(tree,flags);
+            android.content.SharedPreferences settings = getSharedPreferences("export", MODE_PRIVATE);
+            String previous = settings.getString("tree","");
+            settings.edit().putString("tree",tree.toString()).apply();
+            if (!previous.isEmpty() && !previous.equals(tree.toString())) {
+                try { getContentResolver().releasePersistableUriPermission(Uri.parse(previous),flags); }
+                catch (SecurityException ignored) {}
+            }
+            exportFiles(tree,exportPdf,exportWord);
+        } catch (SecurityException error) { showError("Choose a writable folder",error); }
+    }
+
+    private void exportFiles(Uri tree, boolean pdf, boolean word) {
         String report = draft.toString();
-        AlertDialog busy = progress("Creating site report PDF…");
+        AlertDialog busy = progress("Saving report…");
         new Thread(() -> {
+            ReportExport result = new ReportExport();
             try {
-                File staged = File.createTempFile("site-report-", ".pdf", getCacheDir());
-                try {
-                    try (OutputStream file = new FileOutputStream(staged)) {
-                        ReportPdf.write(this, new JSONObject(report), attachments, file);
-                    }
-                    try (OutputStream output = getContentResolver().openOutputStream(destination, "wt")) {
-                        if (output == null) throw new IOException("Could not open the chosen destination.");
-                        try (java.io.FileInputStream input = new java.io.FileInputStream(staged)) {
-                            byte[] buffer = new byte[16384];
-                            int count;
-                            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
-                        }
-                    }
-                } finally {
-                    staged.delete();
-                }
+                result.save(this,tree,new JSONObject(report),attachments,pdf,word);
                 runOnUiThread(() -> {
                     busy.dismiss();
-                    new AlertDialog.Builder(this).setTitle("PDF saved")
-                            .setPositiveButton("Share", (dialog, which) -> sharePdf(destination))
-                            .setNeutralButton("Open", (dialog, which) -> openPdf(destination))
-                            .setNegativeButton("Done", null).show();
+                    if (!isFinishing() && !isDestroyed()) exportComplete(result);
                 });
             } catch (Exception error) {
                 runOnUiThread(() -> {
                     busy.dismiss();
-                    showError("PDF could not be saved", error);
+                    if (!isFinishing() && !isDestroyed()) showError("Could not save report. Check the export folder",error);
                 });
             }
-        }, "PDF export").start();
+        },"Report export").start();
     }
 
-    private void openPdf(Uri uri) {
-        Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/pdf");
-        view.setClipData(ClipData.newRawUri("Site report", uri));
-        view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        try {
-            startActivity(view);
-        } catch (android.content.ActivityNotFoundException error) {
-            Toast.makeText(this, "No PDF viewer is installed", Toast.LENGTH_LONG).show();
+    private void exportComplete(ReportExport result) {
+        LinearLayout panel = column();
+        panel.setPadding(dp(20),dp(12),dp(20),0);
+        panel.addView(label(result.base,16,INK,true));
+        for (int i=0; i<result.files.size(); i++) {
+            Uri uri = result.files.get(i);
+            String type = result.types.get(i);
+            String format = ReportExport.PDF.equals(type) ? "PDF" : "Word";
+            LinearLayout line = row(panel);
+            share(line,button("Open "+format,false,() -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri,type)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                } catch (android.content.ActivityNotFoundException e) {
+                    Toast.makeText(this,"No "+format+" viewer installed",Toast.LENGTH_LONG).show();
+                }
+            }),1);
+            share(line,button("Share "+format,false,() -> shareFiles(new ArrayList<>(java.util.Collections.singletonList(uri)),type)),1);
         }
+        if (result.files.size()==2) panel.addView(button("Share both",true,() -> shareFiles(result.files,"*/*")));
+        new AlertDialog.Builder(this).setTitle("Report saved").setView(panel).setPositiveButton("Done",null).show();
     }
 
-    private void sharePdf(Uri uri) {
-        Intent send = new Intent(Intent.ACTION_SEND).setType("application/pdf");
-        send.putExtra(Intent.EXTRA_STREAM, uri);
-        send.setClipData(ClipData.newRawUri("Site report", uri));
+    private void shareFiles(ArrayList<Uri> files, String type) {
+        Intent send = new Intent(files.size()==1 ? Intent.ACTION_SEND : Intent.ACTION_SEND_MULTIPLE).setType(type);
+        if (files.size()==1) send.putExtra(Intent.EXTRA_STREAM,files.get(0));
+        else send.putParcelableArrayListExtra(Intent.EXTRA_STREAM,files);
+        ClipData clip = ClipData.newRawUri("Site report",files.get(0));
+        for (int i=1; i<files.size(); i++) clip.addItem(new ClipData.Item(files.get(i)));
+        send.setClipData(clip);
         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        startActivity(Intent.createChooser(send, "Share site report"));
+        startActivity(Intent.createChooser(send,"Share site report"));
     }
 
     private void confirmNew() {

@@ -120,7 +120,7 @@ final class PdfPreview extends Dialog {
             remember.accept(currentPlacement());
             dismiss();
         }), new LinearLayout.LayoutParams(0, -2, 1));
-        actions.addView(button("Save PDF", () -> {
+        actions.addView(button("Export…", () -> {
             remember.accept(currentPlacement());
             dismiss();
             onSave.run();
